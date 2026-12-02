@@ -25,6 +25,9 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	var saved *client.TunnelAssignmentInput
 	current := target
 	var writes int
+	var putAttempts int
+	failBeforeSave := false
+	failAfterSave := true
 	conn := testManagementClient(t, func(w http.ResponseWriter, r *http.Request) {
 		lock.Lock()
 		defer lock.Unlock()
@@ -35,13 +38,24 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 		}
 		switch r.Method {
 		case http.MethodPut:
+			putAttempts++
 			var input client.TunnelAssignmentInput
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.ExpectedURL != current {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if failBeforeSave {
+				failBeforeSave = false
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			saved = &input
 			writes++
+			if failAfterSave {
+				failAfterSave = false
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 		case http.MethodDelete:
 			saved = nil
 			w.WriteHeader(http.StatusNoContent)
@@ -118,10 +132,29 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 
 	model.ExpectedURL = types.StringValue(newURL)
 	model.TunnelID = types.StringValue("mt1warehouse")
+	lock.Lock()
+	failBeforeSave = true
+	lock.Unlock()
+	failed := resource.UpdateResponse{State: drifted.State}
+	r.Update(ctx, resource.UpdateRequest{Plan: tfsdk.Plan(plan()), State: drifted.State}, &failed)
+	if !failed.Diagnostics.HasError() || !failed.State.Raw.Equal(drifted.State.Raw) {
+		t.Fatal("update retried despite a different saved assignment")
+	}
+
+	lock.Lock()
+	failAfterSave = true
+	lock.Unlock()
 	updated := resource.UpdateResponse{State: drifted.State}
 	r.Update(ctx, resource.UpdateRequest{Plan: tfsdk.Plan(plan()), State: drifted.State}, &updated)
 	if updated.Diagnostics.HasError() {
 		t.Fatal(updated.Diagnostics)
+	}
+	var updatedModel tunnelAssignmentModel
+	if diagnostics := updated.State.Get(ctx, &updatedModel); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+	if updatedModel.ExpectedURL != model.ExpectedURL || updatedModel.TunnelID != model.TunnelID || !updatedModel.Valid.ValueBool() {
+		t.Fatal("update did not record the confirmed assignment")
 	}
 
 	for range 2 {
@@ -136,7 +169,7 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	}
 	lock.Lock()
 	defer lock.Unlock()
-	if saved != nil || writes != 2 {
-		t.Fatalf("unexpected assignment writes or remaining approval after destroy: %d", writes)
+	if saved != nil || writes != 4 || putAttempts != 5 {
+		t.Fatalf("unexpected assignment writes or remaining approval after destroy: %d writes, %d PUT attempts", writes, putAttempts)
 	}
 }

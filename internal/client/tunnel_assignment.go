@@ -71,7 +71,7 @@ func ValidAssignmentURL(raw string) bool {
 		u.Hostname() != "" && u.User == nil && strings.TrimSpace(raw) == raw && !strings.Contains(raw, "${")
 }
 
-var assignmentMessageURL = regexp.MustCompile(`https?://[^\s"'<>]+`)
+var assignmentMessageURL = regexp.MustCompile(`(?i:https?)://[^\s"'<>]+`)
 
 func (c *Client) assignmentDiagnostic(message string) string {
 	return c.Redact(assignmentMessageURL.ReplaceAllStringFunc(message, DisplaySourceURL))
@@ -128,7 +128,19 @@ func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 	}
 	var result TunnelAssignment
 	if err := c.requestTunnelAssignment(ctx, key, http.MethodPut, string(body), &result); err != nil {
-		return nil, err
+		var failure *HTTPError
+		if ctx.Err() != nil || (errors.As(err, &failure) && failure.StatusCode < http.StatusInternalServerError) {
+			return nil, err
+		}
+		// Obot saves before requesting catalog sync, and an identical PUT requests sync again.
+		saved, readErr := c.GetTunnelAssignment(ctx, key)
+		if readErr != nil || saved.TunnelAssignmentInput != input {
+			return nil, err
+		}
+		result = TunnelAssignment{}
+		if retryErr := c.requestTunnelAssignment(ctx, key, http.MethodPut, string(body), &result); retryErr != nil {
+			return nil, fmt.Errorf("assignment was observed saved, but catalog sync could not be confirmed: %w", retryErr)
+		}
 	}
 	if result.TunnelAssignmentInput != input || !result.Valid || result.CurrentURL != input.ExpectedURL {
 		return nil, fmt.Errorf("Obot did not confirm the requested tunnel assignment")

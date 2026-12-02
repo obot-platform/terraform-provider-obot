@@ -3,36 +3,58 @@
 package client
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-func TestTunnelAssignmentRedactsErrorURLs(t *testing.T) {
+func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
 	const source = "https://github.example/catalog?ref=do-not-print"
+	const target = "HtTpS://warehouse.example/mcp?token=mixed-case-credential"
+	const reason = "allowlist excludes https://user:secret@inventory.example/mcp?token=private and " + target
+	input := TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: target}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("sourceURL") != source {
 			t.Error("request did not preserve the configured source URL")
 		}
-		http.Error(w, "allowlist excludes https://user:secret@inventory.example/mcp?token=private", http.StatusBadRequest)
+		if r.Method == http.MethodPut {
+			http.Error(w, reason, http.StatusBadRequest)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(TunnelAssignment{TunnelAssignmentInput: input, Reason: reason}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	conn, err := New(server.URL, "test-key", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = conn.GetTunnelAssignment(t.Context(), TunnelAssignmentKey{
+	key := TunnelAssignmentKey{
 		CatalogID: "default",
 		SourceURL: source,
 		EntryKey:  "inventory.v1",
-	})
-	if err == nil || !strings.Contains(err.Error(), "https://inventory.example/mcp") {
-		t.Fatalf("expected sanitized API error, got %v", err)
 	}
-	for _, secret := range []string{"do-not-print", "secret", "token=private"} {
-		if strings.Contains(err.Error(), secret) {
-			t.Fatal("assignment error included a URL credential or query value")
+	_, putErr := conn.PutTunnelAssignment(t.Context(), key, input)
+	if putErr == nil {
+		t.Fatal("expected an assignment API error")
+	}
+	saved, err := conn.GetTunnelAssignment(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, message := range map[string]string{"API error": putErr.Error(), "refresh reason": saved.Reason} {
+		for _, url := range []string{"https://inventory.example/mcp", "https://warehouse.example/mcp"} {
+			if !strings.Contains(message, url) {
+				t.Errorf("%s did not include the sanitized URL %s", label, url)
+			}
+		}
+		for _, secret := range []string{"do-not-print", "secret", "token=private", "mixed-case-credential"} {
+			if strings.Contains(message, secret) {
+				t.Errorf("%s included a URL credential or query value", label)
+			}
 		}
 	}
 }
