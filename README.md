@@ -51,7 +51,7 @@ require Terraform 1.11 or later, and importing by resource identity
 requires Terraform 1.12 or later. OpenTofu uses the same `source` address.
 Releases are tested with Terraform 1.14 and OpenTofu 1.13 against `main` and
 the newest patch of each Obot release series listed in
-[`obot-versions.json`](obot-versions.json) (currently v0.26, v0.27, and v0.28).
+[`obot-versions.json`](obot-versions.json) (currently v0.27, v0.28, and v0.29).
 Use an Owner or Admin API key to manage catalog sources and access policies.
 
 The provider accepts `base_url` and sensitive `token` attributes; explicit

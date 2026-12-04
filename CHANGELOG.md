@@ -1,5 +1,10 @@
 ## 0.1.1 (Unreleased)
 
+NOTES:
+
+- Tested against Obot v0.27, v0.28, v0.29, and `main`. Obot v0.29 is now
+  supported, and v0.26 is no longer supported or tested.
+
 ## 0.1.0 (November 17, 2026)
 
 Initial release.
