@@ -108,9 +108,6 @@ func (c *Client) GetTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 	if err := c.requestTunnelAssignment(ctx, key, http.MethodGet, "", &result); err != nil {
 		return nil, err
 	}
-	if !ValidTunnelID(result.TunnelID) || !ValidAssignmentURL(result.ExpectedURL) {
-		return nil, fmt.Errorf("Obot returned an invalid tunnel assignment")
-	}
 	if result.CurrentURL != "" {
 		result.CurrentURL = DisplaySourceURL(result.CurrentURL)
 	}
@@ -134,7 +131,10 @@ func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 		}
 		// Obot saves before requesting catalog sync, and an identical PUT requests sync again.
 		saved, readErr := c.GetTunnelAssignment(ctx, key)
-		if readErr != nil || saved.TunnelAssignmentInput != input {
+		if readErr != nil {
+			return nil, fmt.Errorf("assignment may have been saved, but read-back failed (%v): %w", readErr, err)
+		}
+		if saved.TunnelAssignmentInput != input {
 			return nil, err
 		}
 		result = TunnelAssignment{}
@@ -143,7 +143,7 @@ func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 		}
 	}
 	if result.TunnelAssignmentInput != input || !result.Valid || result.CurrentURL != input.ExpectedURL {
-		return nil, fmt.Errorf("Obot did not confirm the requested tunnel assignment")
+		return nil, fmt.Errorf("Obot did not confirm the requested tunnel assignment. It may have been saved")
 	}
 	result.CurrentURL = DisplaySourceURL(result.CurrentURL)
 	return &result, nil

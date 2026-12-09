@@ -26,6 +26,7 @@ var (
 	_ resource.ResourceWithConfigure   = &mcpTunnelAssignmentResource{}
 	_ resource.ResourceWithIdentity    = &mcpTunnelAssignmentResource{}
 	_ resource.ResourceWithImportState = &mcpTunnelAssignmentResource{}
+	_ resource.ResourceWithModifyPlan  = &mcpTunnelAssignmentResource{}
 )
 
 type mcpTunnelAssignmentResource struct {
@@ -150,6 +151,32 @@ func (m tunnelAssignmentModel) key() client.TunnelAssignmentKey {
 	}
 }
 
+func (m tunnelAssignmentModel) id() types.String {
+	key := m.key()
+	if key.CatalogID == "" || key.SourceURL == "" || key.EntryKey == "" {
+		return types.StringUnknown()
+	}
+	return types.StringValue(key.CatalogID + "|" + key.EntryKey + "|" + key.SourceURL)
+}
+
+func (m tunnelAssignmentModel) input() client.TunnelAssignmentInput {
+	return client.TunnelAssignmentInput{
+		TunnelID:    m.TunnelID.ValueString(),
+		ExpectedURL: m.ExpectedURL.ValueString(),
+	}
+}
+
+func (*mcpTunnelAssignmentResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan tunnelAssignmentModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if !resp.Diagnostics.HasError() {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("id"), plan.id())...)
+	}
+}
+
 func (m tunnelAssignmentModel) identity() tunnelAssignmentIdentity {
 	return tunnelAssignmentIdentity{CatalogID: m.CatalogID, SourceURL: m.SourceURL, EntryKey: m.EntryKey}
 }
@@ -161,8 +188,7 @@ func setTunnelAssignmentIdentity(ctx context.Context, identity *tfsdk.ResourceId
 }
 
 func (m *tunnelAssignmentModel) setAssignment(result *client.TunnelAssignment) {
-	key := m.key()
-	m.ID = types.StringValue(key.CatalogID + "|" + key.EntryKey + "|" + key.SourceURL)
+	m.ID = m.id()
 	m.TunnelID = types.StringValue(result.TunnelID)
 	m.ExpectedURL = types.StringValue(result.ExpectedURL)
 	m.CurrentURL = stringOrNull(result.CurrentURL)
@@ -176,10 +202,12 @@ func (r *mcpTunnelAssignmentResource) Create(ctx context.Context, req resource.C
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	// Import explicitly adopts approvals made outside this resource.
-	if _, err := r.client.GetTunnelAssignment(ctx, plan.key()); err == nil {
-		resp.Diagnostics.AddError("MCP Tunnel Assignment Already Exists", "Import the saved assignment before managing it with Terraform.")
-		return
+	if saved, err := r.client.GetTunnelAssignment(ctx, plan.key()); err == nil {
+		// A previous apply may have saved this approval without requesting sync or recording state.
+		if saved.TunnelAssignmentInput != plan.input() {
+			resp.Diagnostics.AddError("MCP Tunnel Assignment Already Exists", "Import the saved assignment before managing it with Terraform.")
+			return
+		}
 	} else if !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error Checking MCP Tunnel Assignment", err.Error())
 		return
@@ -203,11 +231,22 @@ func (r *mcpTunnelAssignmentResource) Read(ctx context.Context, req resource.Rea
 		return
 	}
 	state.setAssignment(assignment)
+	// Omit unsupported values from state so Terraform can plan a correction without recording raw credentials.
+	if !client.ValidTunnelID(assignment.TunnelID) {
+		state.TunnelID = types.StringNull()
+	}
+	if !client.ValidAssignmentURL(assignment.ExpectedURL) {
+		state.ExpectedURL = types.StringNull()
+	}
+	if state.TunnelID.IsNull() || state.ExpectedURL.IsNull() {
+		state.Valid = types.BoolValue(false)
+		state.InvalidReason = types.StringValue("The saved tunnel ID or approved URL is unsupported by this provider.")
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 	setTunnelAssignmentIdentity(ctx, resp.Identity, state, &resp.Diagnostics)
-	if !assignment.Valid {
+	if !state.Valid.ValueBool() {
 		resp.Diagnostics.AddAttributeWarning(path.Root("expected_url"), "MCP Tunnel Assignment Is Invalid",
-			"Review the Git entry's current fixed URL and tunnel allowlist. A changed destination needs explicit approval in expected_url. "+assignment.Reason)
+			strings.TrimSpace("Review the Git entry's current fixed URL and tunnel allowlist. A changed destination needs explicit approval in expected_url. "+state.InvalidReason.ValueString()))
 	}
 }
 
@@ -220,10 +259,7 @@ func (r *mcpTunnelAssignmentResource) Update(ctx context.Context, req resource.U
 }
 
 func (r *mcpTunnelAssignmentResource) write(ctx context.Context, plan tunnelAssignmentModel, state *tfsdk.State, identity *tfsdk.ResourceIdentity, diagnostics *diag.Diagnostics) {
-	assignment, err := r.client.PutTunnelAssignment(ctx, plan.key(), client.TunnelAssignmentInput{
-		TunnelID:    plan.TunnelID.ValueString(),
-		ExpectedURL: plan.ExpectedURL.ValueString(),
-	})
+	assignment, err := r.client.PutTunnelAssignment(ctx, plan.key(), plan.input())
 	if err != nil {
 		diagnostics.AddError("Error Saving MCP Tunnel Assignment", err.Error())
 		return
@@ -266,8 +302,7 @@ func (*mcpTunnelAssignmentResource) ImportState(ctx context.Context, req resourc
 	}
 
 	state := tunnelAssignmentModel{CatalogID: identity.CatalogID, SourceURL: identity.SourceURL, EntryKey: identity.EntryKey}
-	key := state.key()
-	state.ID = types.StringValue(key.CatalogID + "|" + key.EntryKey + "|" + key.SourceURL)
+	state.ID = state.id()
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 	setTunnelAssignmentIdentity(ctx, resp.Identity, state, &resp.Diagnostics)
 }

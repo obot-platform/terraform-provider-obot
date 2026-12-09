@@ -8,11 +8,48 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/obot-platform/terraform-provider-obot/internal/client"
 )
+
+func TestTunnelAssignmentPlanID(t *testing.T) {
+	const source = "https://github.example/catalog"
+	r := &mcpTunnelAssignmentResource{}
+	for _, tt := range []struct {
+		name string
+		key  types.String
+		want types.String
+	}{
+		{name: "same entry", key: types.StringValue("inventory"), want: types.StringValue("default|inventory|" + source)},
+		{name: "replacement entry", key: types.StringValue("warehouse"), want: types.StringValue("default|warehouse|" + source)},
+		{name: "unknown entry", key: types.StringUnknown(), want: types.StringUnknown()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			model := tunnelAssignmentModel{
+				CatalogID: types.StringValue("default"),
+				SourceURL: types.StringValue(source),
+				EntryKey:  tt.key,
+				ID:        types.StringUnknown(),
+			}
+			plan := tfsdk.Plan(testManagementState(t, r, &model))
+			response := resource.ModifyPlanResponse{Plan: plan}
+			r.ModifyPlan(t.Context(), resource.ModifyPlanRequest{Plan: plan}, &response)
+			if response.Diagnostics.HasError() {
+				t.Fatal(response.Diagnostics)
+			}
+			var id types.String
+			if diagnostics := response.Plan.GetAttribute(t.Context(), path.Root("id"), &id); diagnostics.HasError() {
+				t.Fatal(diagnostics)
+			}
+			if id != tt.want {
+				t.Fatalf("planned ID = %v, want %v", id, tt.want)
+			}
+		})
+	}
+}
 
 func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	const (
@@ -104,9 +141,16 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	}
 	recreated := resource.CreateResponse{State: plan()}
 	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan(plan())}, &recreated)
-	if !recreated.Diagnostics.HasError() {
-		t.Fatal("create accepted an existing tunnel assignment")
+	if recreated.Diagnostics.HasError() || !recreated.State.Raw.Equal(created.State.Raw) {
+		t.Fatal("create did not recover the matching assignment", recreated.Diagnostics)
 	}
+	model.TunnelID = types.StringValue("mt1other")
+	conflict := resource.CreateResponse{State: plan()}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan(plan())}, &conflict)
+	if !conflict.Diagnostics.HasError() {
+		t.Fatal("create accepted a different existing tunnel assignment")
+	}
+	model.TunnelID = types.StringValue("mt1office")
 
 	imported := resource.ImportStateResponse{State: plan()}
 	r.ImportState(ctx, resource.ImportStateRequest{ID: id}, &imported)
@@ -156,6 +200,17 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	if updatedModel.ExpectedURL != model.ExpectedURL || updatedModel.TunnelID != model.TunnelID || !updatedModel.Valid.ValueBool() {
 		t.Fatal("update did not record the confirmed assignment")
 	}
+	lock.Lock()
+	saved.ExpectedURL = "https://user:password@warehouse.internal/mcp?token=secret"
+	saved.TunnelID = "invalid/tunnel"
+	lock.Unlock()
+	unsupported := read(updated.State)
+	if diagnostics := unsupported.State.Get(ctx, &refreshed); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+	if !refreshed.ExpectedURL.IsNull() || !refreshed.TunnelID.IsNull() || refreshed.Valid.ValueBool() || len(unsupported.Diagnostics.Warnings()) != 1 {
+		t.Fatal("refresh did not report unsupported values as drift while omitting them from state")
+	}
 
 	for range 2 {
 		var response resource.DeleteResponse
@@ -169,7 +224,7 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	}
 	lock.Lock()
 	defer lock.Unlock()
-	if saved != nil || writes != 4 || putAttempts != 5 {
+	if saved != nil || writes != 5 || putAttempts != 6 {
 		t.Fatalf("unexpected assignment writes or remaining approval after destroy: %d writes, %d PUT attempts", writes, putAttempts)
 	}
 }
