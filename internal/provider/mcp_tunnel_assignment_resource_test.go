@@ -105,8 +105,9 @@ func testAccTunnelAssignmentSaved(t *testing.T, source, tunnel, expected string)
 		if err != nil {
 			return err
 		}
-		if saved.TunnelID != tunnelID || saved.ExpectedURL != expected {
-			return fmt.Errorf("saved assignment = %s %s, want %s %s", saved.TunnelID, saved.ExpectedURL, tunnelID, expected)
+		want := client.TunnelAssignmentInput{TunnelID: tunnelID, ExpectedURL: expected}
+		if saved.TunnelAssignmentInput != want {
+			return fmt.Errorf("saved assignment = %v, want %v", saved, want)
 		}
 		return nil
 	}

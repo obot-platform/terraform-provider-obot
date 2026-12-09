@@ -22,6 +22,14 @@ type TunnelAssignmentKey struct {
 	EntryKey  string
 }
 
+// String formats the key without exposing credentials in the source URL.
+func (k TunnelAssignmentKey) String() string {
+	return fmt.Sprintf("tunnel assignment key (%s, %s, %s)", k.CatalogID, k.EntryKey, DisplaySourceURL(k.SourceURL))
+}
+
+// GoString also redacts the source URL in %#v formatting.
+func (k TunnelAssignmentKey) GoString() string { return k.String() }
+
 // ValidCatalogEntryKey matches the DNS-style key in a Git catalog manifest.
 func ValidCatalogEntryKey(key string) bool {
 	if len(key) > 253 {
@@ -57,7 +65,16 @@ type TunnelAssignmentInput struct {
 	ExpectedURL string `json:"expectedURL"`
 }
 
+// String formats the approval without exposing credentials in a URL returned by Obot.
+func (a TunnelAssignmentInput) String() string {
+	return fmt.Sprintf("tunnel assignment (%s, %s)", a.TunnelID, DisplaySourceURL(a.ExpectedURL))
+}
+
+// GoString also redacts the approved URL in %#v formatting.
+func (a TunnelAssignmentInput) GoString() string { return a.String() }
+
 // TunnelAssignment includes the approval and the server's validation result.
+// It inherits the approval's redacting formatters.
 type TunnelAssignment struct {
 	TunnelAssignmentInput
 	CurrentURL string `json:"currentURL"`

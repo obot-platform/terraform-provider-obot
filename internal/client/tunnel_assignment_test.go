@@ -4,12 +4,33 @@ package client
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 )
+
+func TestTunnelAssignmentFormattingRedactsURLs(t *testing.T) {
+	const display = "https://inventory.example/mcp"
+	input := TunnelAssignmentInput{
+		TunnelID:    "mt1office",
+		ExpectedURL: "https://user:fixture-password@inventory.example/mcp?token=fixture-token#fixture-fragment",
+	}
+	for _, value := range []any{
+		TunnelAssignmentKey{CatalogID: "default", EntryKey: "inventory", SourceURL: display + "?token=fixture-token"},
+		input,
+		TunnelAssignment{TunnelAssignmentInput: input},
+	} {
+		for _, verb := range []string{"%+v", "%#v"} {
+			got := fmt.Sprintf(verb, value)
+			if !strings.Contains(got, display) || strings.Contains(got, "fixture-") {
+				t.Errorf("%T did not format the URL safely with %s", value, verb)
+			}
+		}
+	}
+}
 
 func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
 	const source = "https://github.example/catalog?ref=do-not-print&private_token=fixture%2Ftoken"
