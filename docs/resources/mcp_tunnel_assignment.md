@@ -23,7 +23,6 @@ resource "obot_mcp_tunnel" "private_network" {
 }
 
 # Git defines entryKey: inventory and the same fixedURL.
-# For a private destination, Git also sets tunnelRequired: true and minObotVersion.
 resource "obot_mcp_tunnel_assignment" "inventory" {
   catalog_id   = "default"
   source_url   = obot_mcp_catalog_source.team.id
