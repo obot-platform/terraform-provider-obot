@@ -84,9 +84,9 @@ func (*mcpTunnelAssignmentResource) Schema(_ context.Context, _ resource.SchemaR
 				assignmentStringValidator{description: "must be a DNS-style Git catalog entry key", valid: client.ValidCatalogEntryKey}),
 			"expected_url": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Literal HTTP or HTTPS fixed URL approved for this entry, without userinfo or a query string. It must exactly match Git and be covered by the tunnel allowlist.",
+				MarkdownDescription: "Literal HTTP or HTTPS fixed URL approved for this entry, without userinfo, query, or fragment. It must exactly match Git and be covered by the tunnel allowlist.",
 				Validators: []validator.String{
-					assignmentStringValidator{description: "must be a literal HTTP or HTTPS URL without userinfo or a query string", valid: client.ValidAssignmentURL},
+					assignmentStringValidator{description: "must be a literal HTTP or HTTPS URL without userinfo, query, or fragment", valid: client.ValidAssignmentURL},
 				},
 			},
 			"tunnel_id": schema.StringAttribute{

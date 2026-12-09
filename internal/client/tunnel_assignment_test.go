@@ -6,15 +6,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
 
 func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
-	const source = "https://github.example/catalog?ref=do-not-print"
+	const source = "https://github.example/catalog?ref=do-not-print&private_token=fixture%2Ftoken"
 	const target = "HtTpS://warehouse.example/mcp?token=mixed-case-credential"
-	const reason = "allowlist excludes https://user:secret@inventory.example/mcp?token=private and " + target +
-		" and ssh://git:ssh-password@git.example/catalog"
+	reason := "allowlist excludes https://user:secret@inventory.example/mcp?token=private and " + target +
+		" and ssh://git:ssh-password@git.example/catalog from " + source + " or " + url.QueryEscape(source) +
+		" (credential fixture/token or fixture%2Ftoken)"
 	input := TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: "https://warehouse.example/mcp"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("sourceURL") != source {
@@ -52,14 +54,38 @@ func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
 				t.Errorf("%s did not include the sanitized URL %s", label, url)
 			}
 		}
-		for _, secret := range []string{"do-not-print", "secret", "token=private", "mixed-case-credential", "ssh-password"} {
+		for _, secret := range []string{"do-not-print", "fixture/token", "fixture%2Ftoken", "fixture%252Ftoken",
+			"secret", "token=private", "mixed-case-credential", "ssh-password"} {
 			if strings.Contains(message, secret) {
 				t.Errorf("%s included a URL credential or query value", label)
 			}
 		}
 	}
-	if ValidAssignmentURL(target) {
-		t.Fatal("accepted a destination URL with a query value")
+	for _, raw := range []string{target, "https://warehouse.example/mcp#section", "https://warehouse.example/mcp#"} {
+		if ValidAssignmentURL(raw) {
+			t.Fatal("accepted a destination URL with a query or fragment")
+		}
+	}
+}
+
+func TestTunnelAssignmentPutReportsMissingReadBack(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			http.Error(w, "write failed", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	conn, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := conn.PutTunnelAssignment(t.Context(), TunnelAssignmentKey{
+		CatalogID: "default", SourceURL: "https://github.example/catalog", EntryKey: "inventory",
+	}, TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: "https://warehouse.example/mcp"})
+	if saved != nil || err == nil || !strings.Contains(err.Error(), "no assignment was found on read-back") || !strings.Contains(err.Error(), "write failed") {
+		t.Fatalf("expected the original write failure and a missing read-back, got %v", err)
 	}
 }
 
