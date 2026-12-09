@@ -13,8 +13,9 @@ import (
 func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
 	const source = "https://github.example/catalog?ref=do-not-print"
 	const target = "HtTpS://warehouse.example/mcp?token=mixed-case-credential"
-	const reason = "allowlist excludes https://user:secret@inventory.example/mcp?token=private and " + target
-	input := TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: target}
+	const reason = "allowlist excludes https://user:secret@inventory.example/mcp?token=private and " + target +
+		" and ssh://git:ssh-password@git.example/catalog"
+	input := TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: "https://warehouse.example/mcp"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("sourceURL") != source {
 			t.Error("request did not preserve the configured source URL")
@@ -46,16 +47,19 @@ func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for label, message := range map[string]string{"API error": putErr.Error(), "refresh reason": saved.Reason} {
-		for _, url := range []string{"https://inventory.example/mcp", "https://warehouse.example/mcp"} {
+		for _, url := range []string{"https://inventory.example/mcp", "https://warehouse.example/mcp", "ssh://git.example/catalog"} {
 			if !strings.Contains(message, url) {
 				t.Errorf("%s did not include the sanitized URL %s", label, url)
 			}
 		}
-		for _, secret := range []string{"do-not-print", "secret", "token=private", "mixed-case-credential"} {
+		for _, secret := range []string{"do-not-print", "secret", "token=private", "mixed-case-credential", "ssh-password"} {
 			if strings.Contains(message, secret) {
 				t.Errorf("%s included a URL credential or query value", label)
 			}
 		}
+	}
+	if ValidAssignmentURL(target) {
+		t.Fatal("accepted a destination URL with a query value")
 	}
 }
 

@@ -84,9 +84,9 @@ func (*mcpTunnelAssignmentResource) Schema(_ context.Context, _ resource.SchemaR
 				assignmentStringValidator{description: "must be a DNS-style Git catalog entry key", valid: client.ValidCatalogEntryKey}),
 			"expected_url": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Literal HTTP or HTTPS fixed URL approved for this entry. It must exactly match Git and be covered by the tunnel allowlist. Keep this URL in reviewed configuration and omit credentials from it.",
+				MarkdownDescription: "Literal HTTP or HTTPS fixed URL approved for this entry, without userinfo or a query string. It must exactly match Git and be covered by the tunnel allowlist.",
 				Validators: []validator.String{
-					assignmentStringValidator{description: "must be a literal HTTP or HTTPS URL without embedded credentials", valid: client.ValidAssignmentURL},
+					assignmentStringValidator{description: "must be a literal HTTP or HTTPS URL without userinfo or a query string", valid: client.ValidAssignmentURL},
 				},
 			},
 			"tunnel_id": schema.StringAttribute{
@@ -202,17 +202,14 @@ func (r *mcpTunnelAssignmentResource) Create(ctx context.Context, req resource.C
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if saved, err := r.client.GetTunnelAssignment(ctx, plan.key()); err == nil {
-		// A previous apply may have saved this approval without requesting sync or recording state.
-		if saved.TunnelAssignmentInput != plan.input() {
-			resp.Diagnostics.AddError("MCP Tunnel Assignment Already Exists", "Import the saved assignment before managing it with Terraform.")
-			return
-		}
+	if _, err := r.client.GetTunnelAssignment(ctx, plan.key()); err == nil {
+		resp.Diagnostics.AddError("MCP Tunnel Assignment Already Exists", "Import the saved assignment before managing it with Terraform.")
+		return
 	} else if !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error Checking MCP Tunnel Assignment", err.Error())
 		return
 	}
-	r.write(ctx, plan, &resp.State, resp.Identity, &resp.Diagnostics)
+	r.write(ctx, plan, true, &resp.State, resp.Identity, &resp.Diagnostics)
 }
 
 func (r *mcpTunnelAssignmentResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -254,15 +251,18 @@ func (r *mcpTunnelAssignmentResource) Update(ctx context.Context, req resource.U
 	var plan tunnelAssignmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if !resp.Diagnostics.HasError() {
-		r.write(ctx, plan, &resp.State, resp.Identity, &resp.Diagnostics)
+		r.write(ctx, plan, false, &resp.State, resp.Identity, &resp.Diagnostics)
 	}
 }
 
-func (r *mcpTunnelAssignmentResource) write(ctx context.Context, plan tunnelAssignmentModel, state *tfsdk.State, identity *tfsdk.ResourceIdentity, diagnostics *diag.Diagnostics) {
+func (r *mcpTunnelAssignmentResource) write(ctx context.Context, plan tunnelAssignmentModel, creating bool, state *tfsdk.State, identity *tfsdk.ResourceIdentity, diagnostics *diag.Diagnostics) {
 	assignment, err := r.client.PutTunnelAssignment(ctx, plan.key(), plan.input())
 	if err != nil {
 		diagnostics.AddError("Error Saving MCP Tunnel Assignment", err.Error())
-		return
+		// Terraform needs the confirmed assignment's identity to clean up a failed Create.
+		if !creating || assignment == nil {
+			return
+		}
 	}
 	plan.setAssignment(assignment)
 	diagnostics.Append(state.Set(ctx, &plan)...)
@@ -294,6 +294,10 @@ func (*mcpTunnelAssignmentResource) ImportState(ctx context.Context, req resourc
 		resp.Diagnostics.Append(resp.Identity.Get(ctx, &identity)...)
 	}
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if identity.SourceURL.ValueString() == legacyCatalogSource {
+		resp.Diagnostics.AddError("Legacy Catalog Source", "Obot replaces this URL at startup. Import the assignment using the exact source URL currently listed in Obot.")
 		return
 	}
 	if !client.ValidObjectID(identity.CatalogID.ValueString()) || !client.ValidCatalogEntryKey(identity.EntryKey.ValueString()) || !validCatalogSourceURL(identity.SourceURL.ValueString()) {

@@ -5,6 +5,7 @@ package provider
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -141,8 +142,8 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	}
 	recreated := resource.CreateResponse{State: plan()}
 	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan(plan())}, &recreated)
-	if recreated.Diagnostics.HasError() || !recreated.State.Raw.Equal(created.State.Raw) {
-		t.Fatal("create did not recover the matching assignment", recreated.Diagnostics)
+	if !recreated.Diagnostics.HasError() {
+		t.Fatal("create adopted an existing matching assignment")
 	}
 	model.TunnelID = types.StringValue("mt1other")
 	conflict := resource.CreateResponse{State: plan()}
@@ -201,15 +202,14 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 		t.Fatal("update did not record the confirmed assignment")
 	}
 	lock.Lock()
-	saved.ExpectedURL = "https://user:password@warehouse.internal/mcp?token=secret"
-	saved.TunnelID = "invalid/tunnel"
+	saved.ExpectedURL = newURL + "?token=secret"
 	lock.Unlock()
 	unsupported := read(updated.State)
 	if diagnostics := unsupported.State.Get(ctx, &refreshed); diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
-	if !refreshed.ExpectedURL.IsNull() || !refreshed.TunnelID.IsNull() || refreshed.Valid.ValueBool() || len(unsupported.Diagnostics.Warnings()) != 1 {
-		t.Fatal("refresh did not report unsupported values as drift while omitting them from state")
+	if !refreshed.ExpectedURL.IsNull() || refreshed.TunnelID != model.TunnelID || refreshed.Valid.ValueBool() || len(unsupported.Diagnostics.Warnings()) != 1 {
+		t.Fatal("refresh did not omit the query-bearing approved URL and warn")
 	}
 
 	for range 2 {
@@ -224,7 +224,75 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	}
 	lock.Lock()
 	defer lock.Unlock()
-	if saved != nil || writes != 5 || putAttempts != 6 {
+	if saved != nil || writes != 4 || putAttempts != 5 {
 		t.Fatalf("unexpected assignment writes or remaining approval after destroy: %d writes, %d PUT attempts", writes, putAttempts)
+	}
+}
+
+func TestTunnelAssignmentFailedCreateKeepsConfirmedAssignment(t *testing.T) {
+	const target = "https://inventory.internal/mcp"
+	var lock sync.Mutex
+	var saved bool
+	conn := testManagementClient(t, func(w http.ResponseWriter, req *http.Request) {
+		lock.Lock()
+		defer lock.Unlock()
+		switch req.Method {
+		case http.MethodPut:
+			saved = true
+			http.Error(w, "could not request catalog sync", http.StatusInternalServerError)
+		case http.MethodGet:
+			if !saved {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			result := client.TunnelAssignment{
+				TunnelAssignmentInput: client.TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: target},
+				CurrentURL:            target,
+				Valid:                 true,
+			}
+			if err := json.NewEncoder(w).Encode(result); err != nil {
+				t.Error(err)
+			}
+		case http.MethodDelete:
+			saved = false
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	r := &mcpTunnelAssignmentResource{client: conn}
+	model := tunnelAssignmentModel{
+		CatalogID:   types.StringValue("default"),
+		SourceURL:   types.StringValue("https://github.example/catalog"),
+		EntryKey:    types.StringValue("inventory"),
+		ExpectedURL: types.StringValue(target),
+		TunnelID:    types.StringValue("mt1office"),
+	}
+	state := testManagementState(t, r, &model)
+	created := resource.CreateResponse{State: state}
+	r.Create(t.Context(), resource.CreateRequest{Plan: tfsdk.Plan(state)}, &created)
+	if !created.Diagnostics.HasError() {
+		t.Fatal("create did not report failed reconciliation")
+	}
+	var recorded tunnelAssignmentModel
+	if diagnostics := created.State.Get(t.Context(), &recorded); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+	if recorded.ID != model.id() {
+		t.Fatal("failed create did not record the confirmed assignment")
+	}
+	var destroyed resource.DeleteResponse
+	r.Delete(t.Context(), resource.DeleteRequest{State: created.State}, &destroyed)
+	lock.Lock()
+	defer lock.Unlock()
+	if destroyed.Diagnostics.HasError() || saved {
+		t.Fatal("destroy did not clear the retained assignment", destroyed.Diagnostics)
+	}
+}
+
+func TestTunnelAssignmentRejectsLegacySourceImport(t *testing.T) {
+	r := &mcpTunnelAssignmentResource{}
+	resp := resource.ImportStateResponse{}
+	r.ImportState(t.Context(), resource.ImportStateRequest{ID: "default|inventory|" + legacyCatalogSource}, &resp)
+	if errors := resp.Diagnostics.Errors(); len(errors) != 1 || !strings.Contains(errors[0].Summary(), "Legacy Catalog Source") {
+		t.Fatal(resp.Diagnostics)
 	}
 }

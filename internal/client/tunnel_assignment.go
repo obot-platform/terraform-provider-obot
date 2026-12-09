@@ -64,14 +64,14 @@ type TunnelAssignment struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
-// ValidAssignmentURL accepts a literal remote destination Obot can approve.
+// ValidAssignmentURL accepts a literal remote destination safe for Terraform state.
 func ValidAssignmentURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") &&
-		u.Hostname() != "" && u.User == nil && strings.TrimSpace(raw) == raw && !strings.Contains(raw, "${")
+		u.Hostname() != "" && u.User == nil && u.RawQuery == "" && strings.TrimSpace(raw) == raw && !strings.Contains(raw, "${")
 }
 
-var assignmentMessageURL = regexp.MustCompile(`(?i:https?)://[^\s"'<>]+`)
+var assignmentMessageURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
 
 func (c *Client) assignmentDiagnostic(message string) string {
 	return c.Redact(assignmentMessageURL.ReplaceAllStringFunc(message, DisplaySourceURL))
@@ -108,16 +108,21 @@ func (c *Client) GetTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 	if err := c.requestTunnelAssignment(ctx, key, http.MethodGet, "", &result); err != nil {
 		return nil, err
 	}
+	return c.sanitizeTunnelAssignment(&result), nil
+}
+
+func (c *Client) sanitizeTunnelAssignment(result *TunnelAssignment) *TunnelAssignment {
 	if result.CurrentURL != "" {
 		result.CurrentURL = DisplaySourceURL(result.CurrentURL)
 	}
 	result.Reason = c.assignmentDiagnostic(result.Reason)
-	return &result, nil
+	return result
 }
 
+// PutTunnelAssignment returns a result alongside an error only when Obot confirmed the requested approval was saved.
 func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKey, input TunnelAssignmentInput) (*TunnelAssignment, error) {
 	if !ValidTunnelID(input.TunnelID) || !ValidAssignmentURL(input.ExpectedURL) {
-		return nil, fmt.Errorf("tunnel assignment requires a tunnel ID and a literal HTTP or HTTPS URL without embedded credentials")
+		return nil, fmt.Errorf("tunnel assignment requires a tunnel ID and a literal HTTP or HTTPS URL without userinfo or a query string")
 	}
 	body, err := json.Marshal(input)
 	if err != nil {
@@ -139,14 +144,20 @@ func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 		}
 		result = TunnelAssignment{}
 		if retryErr := c.requestTunnelAssignment(ctx, key, http.MethodPut, string(body), &result); retryErr != nil {
-			return nil, fmt.Errorf("assignment was observed saved, but catalog sync could not be confirmed: %w", retryErr)
+			return saved, fmt.Errorf("assignment was observed saved, but catalog sync could not be confirmed: %w", retryErr)
 		}
 	}
-	if result.TunnelAssignmentInput != input || !result.Valid || result.CurrentURL != input.ExpectedURL {
+	if result.TunnelAssignmentInput != input {
+		if saved, err := c.GetTunnelAssignment(ctx, key); err == nil && saved.TunnelAssignmentInput == input {
+			return saved, fmt.Errorf("Obot saved the assignment but returned a different approval in the write response")
+		}
 		return nil, fmt.Errorf("Obot did not confirm the requested tunnel assignment. It may have been saved")
 	}
-	result.CurrentURL = DisplaySourceURL(result.CurrentURL)
-	return &result, nil
+	if !result.Valid || result.CurrentURL != input.ExpectedURL {
+		result.Valid = false
+		return c.sanitizeTunnelAssignment(&result), fmt.Errorf("Obot saved the assignment but did not confirm it was valid for the requested URL")
+	}
+	return c.sanitizeTunnelAssignment(&result), nil
 }
 
 func (c *Client) DeleteTunnelAssignment(ctx context.Context, key TunnelAssignmentKey) error {
