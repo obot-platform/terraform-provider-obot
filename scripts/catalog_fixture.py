@@ -14,6 +14,12 @@ import threading
 FIXTURE_ENTRY = ("- name: {name}\n  description: Terraform acceptance fixture\n"
                  "  shortDescription: Fixture\n  icon: test\n  runtime: npx\n"
                  "  npxConfig:\n    package: '@example/terraform-fixture'\n")
+# A remote entry with an explicit Git entryKey, eligible for a tunnel assignment.
+TUNNEL_ENTRY = ("- name: Tunnel Tool\n  entryKey: tunnel-tool\n  description: Terraform acceptance fixture\n"
+                "  shortDescription: Fixture\n  icon: test\n  runtime: remote\n"
+                "  remoteConfig:\n    fixedURL: {url}\n")
+# A literal private address: sync resolves hostnames, and a tunnel exists to reach private networks.
+TUNNEL_URL = "https://10.20.30.40/mcp"
 
 
 def private_repository(root):
@@ -49,6 +55,9 @@ def serve():
         bundle.write_bytes(system_ca.read_bytes() + b"\n" + cert.read_bytes())
 
         private_repository(path)
+        # Tests rewrite this file to change the entry's Git fixedURL.
+        tunnel_file = path / "tunnel.yaml"
+        tunnel_file.write_text(TUNNEL_ENTRY.format(url=TUNNEL_URL))
         token = secrets.token_urlsafe(24)
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,13 +65,18 @@ def serve():
                 if self.path.startswith("/terraform/private.git/"):
                     self.git()
                     return
+                if self.path == "/tunnel.yaml":
+                    self.respond(tunnel_file.read_bytes())
+                    return
                 names = {"/shipped.yaml": "Shipped Tool", "/replacement.yaml": "Replacement Tool",
                          "/extra.yaml": "Extra Tool"}
                 name = names.get(self.path)
                 if not name:
                     self.send_error(404)
                     return
-                body = FIXTURE_ENTRY.format(name=name).encode()
+                self.respond(FIXTURE_ENTRY.format(name=name).encode())
+
+            def respond(self, body):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/yaml")
                 self.send_header("Content-Length", str(len(body)))
@@ -135,7 +149,8 @@ def serve():
             yield {"ca_bundle": bundle, "initial": base + "/shipped.yaml",
                    "replacement": base + "/replacement.yaml", "extra": base + "/extra.yaml",
                    "private": base + "/terraform/private.git", "private_host": f"host.docker.internal:{server.server_port}",
-                   "private_token": token}
+                   "private_token": token, "tunnel": base + "/tunnel.yaml", "tunnel_file": tunnel_file,
+                   "tunnel_url": TUNNEL_URL}
         finally:
             server.shutdown()
             server.server_close()
