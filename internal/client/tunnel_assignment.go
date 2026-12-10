@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -93,23 +94,43 @@ func ValidAssignmentURL(raw string) bool {
 // Apostrophes can appear in URL userinfo.
 var assignmentMessageURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"<>]+`)
 
-func (c *Client) assignmentDiagnostic(message, sourceURL string) string {
+func (c *Client) assignmentDiagnostic(message string, urls ...string) string {
+	var credentialURLs, credentials []string
+	for _, raw := range urls {
+		_, secrets := StripURLCredentials(raw)
+		if len(secrets) == 0 {
+			continue
+		}
+		credentialURLs = append(credentialURLs, raw)
+		credentials = append(credentials, secrets...)
+		for _, secret := range secrets {
+			if unquoted, err := strconv.Unquote(secret); err == nil && unquoted != "" {
+				credentials = append(credentials, unquoted)
+			}
+		}
+	}
+	// A quoted query value can extend beyond the URL matcher.
+	message = redactAssignmentValues(message, credentialURLs)
 	// A source query value can overlap URL syntax, so sanitize URLs before replacing standalone credentials.
 	message = assignmentMessageURL.ReplaceAllStringFunc(message, DisplaySourceURL)
-	if _, secrets := StripURLCredentials(sourceURL); len(secrets) > 0 {
-		// Obot can echo the query parameter as received or report a credential separately.
-		var candidates []string
-		for _, value := range append(secrets, sourceURL) {
-			candidates = append(candidates, value, url.QueryEscape(value), url.PathEscape(value))
-		}
-		slices.SortFunc(candidates, func(a, b string) int { return len(b) - len(a) })
-		var replacements []string
-		for _, value := range candidates {
-			replacements = append(replacements, value, "[REDACTED]")
-		}
-		message = strings.NewReplacer(replacements...).Replace(message)
+	return c.Redact(redactAssignmentValues(message, credentials))
+}
+
+func redactAssignmentValues(message string, values []string) string {
+	if len(values) == 0 {
+		return message
 	}
-	return c.Redact(message)
+	var candidates []string
+	for _, value := range values {
+		quoted := strconv.Quote(value)
+		candidates = append(candidates, value, url.QueryEscape(value), url.PathEscape(value), quoted[1:len(quoted)-1])
+	}
+	slices.SortFunc(candidates, func(a, b string) int { return len(b) - len(a) })
+	var replacements []string
+	for _, value := range candidates {
+		replacements = append(replacements, value, "[REDACTED]")
+	}
+	return strings.NewReplacer(replacements...).Replace(message)
 }
 
 func (c *Client) requestTunnelAssignment(ctx context.Context, key TunnelAssignmentKey, method, body string, result any) error {
@@ -123,7 +144,12 @@ func (c *Client) requestTunnelAssignment(ctx context.Context, key TunnelAssignme
 		if errors.As(err, &failure) {
 			safe := *failure
 			safe.Path = path
-			safe.Message = c.assignmentDiagnostic(safe.Message, key.SourceURL)
+			if safe.messageIncomplete {
+				// An error cut before @host can make URL credentials look like a hostname.
+				safe.Message = ""
+			} else {
+				safe.Message = c.assignmentDiagnostic(safe.Message, key.SourceURL)
+			}
 			return &safe
 		}
 		if ctx.Err() != nil {
@@ -147,10 +173,10 @@ func (c *Client) GetTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 }
 
 func (c *Client) sanitizeTunnelAssignment(result *TunnelAssignment, sourceURL string) *TunnelAssignment {
+	result.Reason = c.assignmentDiagnostic(result.Reason, sourceURL, result.ExpectedURL, result.CurrentURL)
 	if result.CurrentURL != "" {
 		result.CurrentURL = DisplaySourceURL(result.CurrentURL)
 	}
-	result.Reason = c.assignmentDiagnostic(result.Reason, sourceURL)
 	return result
 }
 

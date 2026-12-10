@@ -4,6 +4,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -108,6 +109,55 @@ func TestTunnelAssignmentPutReportsMissingReadBack(t *testing.T) {
 	}, TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: "https://warehouse.example/mcp"})
 	if saved != nil || err == nil || !strings.Contains(err.Error(), "no assignment was found on read-back") || !strings.Contains(err.Error(), "write failed") {
 		t.Fatalf("expected the original write failure and a missing read-back, got %v", err)
+	}
+}
+
+func TestTunnelAssignmentRedactsQuotedDestinationCredentials(t *testing.T) {
+	const expected = `https://inventory.example/mcp?token="expected-secret"`
+	const current = `https://warehouse.example/mcp?token="current-secret"`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		response := TunnelAssignment{
+			TunnelAssignmentInput: TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: expected},
+			CurrentURL:            current,
+			Reason:                fmt.Sprintf("allowlist excludes %s and %q (credentials expected-secret and current-secret)", expected, current),
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	conn, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := conn.GetTunnelAssignment(t.Context(), TunnelAssignmentKey{
+		CatalogID: "default", SourceURL: "https://github.example/catalog", EntryKey: "inventory",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(saved.Reason, "allowlist excludes") || strings.Contains(saved.Reason, "-secret") {
+		t.Fatal("refresh reason did not redact quoted and standalone destination credentials")
+	}
+}
+
+func TestTunnelAssignmentOmitsTruncatedHTTPError(t *testing.T) {
+	const partialURL = "https://fixture-userinfo"
+	prefix := strings.Repeat("err ", maxErrorMessageBytes)[:maxErrorMessageBytes-len(partialURL)-1] + " "
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, prefix+partialURL+"@inventory.example/mcp", http.StatusBadRequest)
+	}))
+	defer server.Close()
+	conn, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.GetTunnelAssignment(t.Context(), TunnelAssignmentKey{
+		CatalogID: "default", SourceURL: "https://github.example/catalog", EntryKey: "inventory",
+	})
+	var failure *HTTPError
+	if !errors.As(err, &failure) || failure.StatusCode != http.StatusBadRequest || failure.Message != "" {
+		t.Fatal("expected the HTTP status without the truncated error body")
 	}
 }
 
