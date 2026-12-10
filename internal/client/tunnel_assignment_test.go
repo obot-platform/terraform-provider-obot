@@ -33,10 +33,11 @@ func TestTunnelAssignmentFormattingRedactsURLs(t *testing.T) {
 }
 
 func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
-	const source = "https://github.example/catalog?ref=do-not-print&private_token=fixture%2Ftoken"
+	const source = "https://github.example/catalog?ref=https&other=do-not-print&private_token=fixture%2Ftoken"
 	const target = "HtTpS://warehouse.example/mcp?token=mixed-case-credential"
-	reason := "allowlist excludes https://user:secret@inventory.example/mcp?token=private and " + target +
-		" and ssh://git:ssh-password@git.example/catalog from " + source + " or " + url.QueryEscape(source) +
+	reason := "allowlist excludes https://op's:username-secret@inventory.example/mcp and " + target +
+		" and ssh://git:password'ssh-secret@git.example/catalog" +
+		" and https://user:scheme-secret@routing.example/mcp?token=scheme-query from " + source + " or " + url.QueryEscape(source) +
 		" (credential fixture/token or fixture%2Ftoken)"
 	input := TunnelAssignmentInput{TunnelID: "mt1office", ExpectedURL: "https://warehouse.example/mcp"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,13 +71,13 @@ func TestTunnelAssignmentRedactsReportedURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for label, message := range map[string]string{"API error": putErr.Error(), "refresh reason": saved.Reason} {
-		for _, url := range []string{"https://inventory.example/mcp", "https://warehouse.example/mcp", "ssh://git.example/catalog"} {
-			if !strings.Contains(message, url) {
-				t.Errorf("%s did not include the sanitized URL %s", label, url)
+		for _, location := range []string{"inventory.example/mcp", "warehouse.example/mcp", "ssh://git.example/catalog", "routing.example/mcp"} {
+			if !strings.Contains(message, location) {
+				t.Errorf("%s did not include the sanitized location %s", label, location)
 			}
 		}
 		for _, secret := range []string{"do-not-print", "fixture/token", "fixture%2Ftoken", "fixture%252Ftoken",
-			"secret", "token=private", "mixed-case-credential", "ssh-password"} {
+			"username-secret", "ssh-secret", "scheme-secret", "scheme-query", "mixed-case-credential"} {
 			if strings.Contains(message, secret) {
 				t.Errorf("%s included a URL credential or query value", label)
 			}

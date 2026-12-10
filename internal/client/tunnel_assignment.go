@@ -90,9 +90,12 @@ func ValidAssignmentURL(raw string) bool {
 		!strings.Contains(raw, "${") && !strings.Contains(raw, "#")
 }
 
-var assignmentMessageURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
+// Apostrophes can appear in URL userinfo.
+var assignmentMessageURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"<>]+`)
 
 func (c *Client) assignmentDiagnostic(message, sourceURL string) string {
+	// A source query value can overlap URL syntax, so sanitize URLs before replacing standalone credentials.
+	message = assignmentMessageURL.ReplaceAllStringFunc(message, DisplaySourceURL)
 	if _, secrets := StripURLCredentials(sourceURL); len(secrets) > 0 {
 		// Obot can echo the query parameter as received or report a credential separately.
 		var candidates []string
@@ -106,7 +109,7 @@ func (c *Client) assignmentDiagnostic(message, sourceURL string) string {
 		}
 		message = strings.NewReplacer(replacements...).Replace(message)
 	}
-	return c.Redact(assignmentMessageURL.ReplaceAllStringFunc(message, DisplaySourceURL))
+	return c.Redact(message)
 }
 
 func (c *Client) requestTunnelAssignment(ctx context.Context, key TunnelAssignmentKey, method, body string, result any) error {
