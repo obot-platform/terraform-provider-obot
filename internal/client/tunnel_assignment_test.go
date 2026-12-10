@@ -141,6 +141,33 @@ func TestTunnelAssignmentRedactsQuotedDestinationCredentials(t *testing.T) {
 	}
 }
 
+func TestTunnelAssignmentOmitsHTTPErrorWithQuotedQuery(t *testing.T) {
+	const destination = `https://inventory.example/mcp?token="fixture-secret"`
+	const source = "https://github.example/catalog"
+	for _, message := range []string{
+		"allowlist excludes " + destination,
+		fmt.Sprintf("allowlist excludes %q", destination),
+	} {
+		t.Run(fmt.Sprintf("escaped=%t", strings.Contains(message, `\"`)), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, message, http.StatusBadRequest)
+			}))
+			defer server.Close()
+			conn, err := New(server.URL, "test-key", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = conn.GetTunnelAssignment(t.Context(), TunnelAssignmentKey{
+				CatalogID: "default", SourceURL: source, EntryKey: "inventory",
+			})
+			var failure *HTTPError
+			if !errors.As(err, &failure) || failure.StatusCode != http.StatusBadRequest || failure.Message != "" {
+				t.Fatal("expected the HTTP status without the error body containing a quoted query value")
+			}
+		})
+	}
+}
+
 func TestTunnelAssignmentOmitsTruncatedHTTPError(t *testing.T) {
 	const partialURL = "https://fixture-userinfo"
 	prefix := strings.Repeat("err ", maxErrorMessageBytes)[:maxErrorMessageBytes-len(partialURL)-1] + " "

@@ -94,6 +94,9 @@ func ValidAssignmentURL(raw string) bool {
 // Apostrophes can appear in URL userinfo.
 var assignmentMessageURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"<>]+`)
 
+// A double quote after the query starts can leave part of the value outside the URL match.
+var assignmentQuotedQuery = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"<>?#]+\?[^\s"<>]*(?:=\s*)?"`)
+
 func (c *Client) assignmentDiagnostic(message string, urls ...string) string {
 	var credentialURLs, credentials []string
 	for _, raw := range urls {
@@ -144,8 +147,8 @@ func (c *Client) requestTunnelAssignment(ctx context.Context, key TunnelAssignme
 		if errors.As(err, &failure) {
 			safe := *failure
 			safe.Path = path
-			if safe.messageIncomplete {
-				// An error cut before @host can make URL credentials look like a hostname.
+			if safe.messageIncomplete || assignmentQuotedQuery.MatchString(safe.Message) {
+				// A truncated or ambiguously quoted URL can expose credentials after sanitization.
 				safe.Message = ""
 			} else {
 				safe.Message = c.assignmentDiagnostic(safe.Message, key.SourceURL)
