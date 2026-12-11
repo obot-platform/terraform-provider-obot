@@ -909,6 +909,8 @@ def main(argv=None):
         p.add_argument("--instances", type=int, default=1)
         p.add_argument("--keep", action="store_true")
         p.add_argument("--timeout", type=int, default=180)
+        # A locally built server image, such as an unreleased Obot branch, in place of the ref's image.
+        p.add_argument("--image")
     args = parser.parse_args(argv)
     if args.command == "source":
         path, commit = source(args.ref, args.refresh, args.directory)
@@ -955,7 +957,7 @@ def main(argv=None):
         fixtures = ExitStack()
         catalog_test = fixtures.enter_context(catalog_fixture.serve()) if args.command == "testacc" else None
         try:
-            prepared = prepare(args.ref)
+            prepared = prepare(args.ref, args.image)
             cli(args.ref, revision=prepared["cli_revision"])
             for index in range(args.instances):
                 name = f"test-{uuid.uuid4().hex[:8]}-{index}"
@@ -978,6 +980,9 @@ def main(argv=None):
                     "OBOT_TEST_CATALOG_GIT_SOURCE": catalog_test["private"],
                     "OBOT_TEST_CATALOG_GIT_HOST": catalog_test["private_host"],
                     "OBOT_TEST_CATALOG_GIT_TOKEN": catalog_test["private_token"],
+                    "OBOT_TEST_CATALOG_TUNNEL_SOURCE": catalog_test["tunnel"],
+                    "OBOT_TEST_CATALOG_TUNNEL_FILE": str(catalog_test["tunnel_file"]),
+                    "OBOT_TEST_CATALOG_TUNNEL_URL": catalog_test["tunnel_url"],
                 })
                 result = subprocess.run(command, env=environment)
                 if result.returncode:

@@ -70,10 +70,11 @@ func (u User) IsAdmin() bool {
 // HTTPError identifies API failures. Message is the server's explanation,
 // shortened and with credentials and token-like values redacted.
 type HTTPError struct {
-	Method     string
-	Path       string
-	StatusCode int
-	Message    string
+	Method            string
+	Path              string
+	StatusCode        int
+	Message           string
+	messageIncomplete bool
 }
 
 func (e *HTTPError) Error() string {
@@ -145,8 +146,12 @@ func (c *Client) request(ctx context.Context, method, path, body string, result 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		message, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorMessageBytes))
-		return &HTTPError{Method: method, Path: path, StatusCode: resp.StatusCode, Message: c.sanitize(message)}
+		message, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorMessageBytes+1))
+		return &HTTPError{
+			Method: method, Path: path, StatusCode: resp.StatusCode,
+			Message:           c.sanitize(message[:min(len(message), maxErrorMessageBytes)]),
+			messageIncomplete: readErr != nil || len(message) > maxErrorMessageBytes,
+		}
 	}
 	if result == nil {
 		return nil
