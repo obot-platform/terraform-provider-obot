@@ -40,7 +40,7 @@ resource "obot_mcp_tunnel_assignment" "inventory" {
 - `catalog_id` (String) Obot catalog identifier, usually `default`.
 - `entry_key` (String) Explicit `entryKey` from the Git manifest. A display-name change does not change this key.
 - `expected_url` (String) Literal HTTP or HTTPS fixed URL approved for this entry, without userinfo, query, or fragment. It must exactly match Git and be covered by the tunnel allowlist.
-- `source_url` (String) Exact configured HTTPS catalog source URL. Use `obot_mcp_catalog_source.<name>.id` for a managed source. Use a separate Git credential for private sources and omit credentials from the URL.
+- `source_url` (String) Exact configured HTTPS catalog source URL, without userinfo or a query string. Use `obot_mcp_catalog_source.<name>.id` for a managed source and a separate Git credential for private sources.
 - `tunnel_id` (String) ID of the existing `obot_mcp_tunnel` to assign.
 
 ### Read-Only

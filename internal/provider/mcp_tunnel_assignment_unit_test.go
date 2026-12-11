@@ -9,8 +9,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/obot-platform/terraform-provider-obot/internal/client"
@@ -54,7 +57,7 @@ func TestTunnelAssignmentPlanID(t *testing.T) {
 
 func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	const (
-		source = "https://github.example/catalog/tree/main/entries?ref=example&subdir=mcp"
+		source = "https://github.example/catalog/tree/main/entries"
 		target = "https://inventory.internal/mcp"
 		newURL = "https://warehouse.internal/mcp"
 		id     = "default|inventory.v1|" + source
@@ -294,5 +297,71 @@ func TestTunnelAssignmentRejectsLegacySourceImport(t *testing.T) {
 	r.ImportState(t.Context(), resource.ImportStateRequest{ID: "default|inventory|" + legacyCatalogSource}, &resp)
 	if errors := resp.Diagnostics.Errors(); len(errors) != 1 || !strings.Contains(errors[0].Summary(), "Legacy Catalog Source") {
 		t.Fatal(resp.Diagnostics)
+	}
+}
+
+func TestTunnelAssignmentRejectsSourceQuery(t *testing.T) {
+	ctx := t.Context()
+	const source = "https://github.example/catalog?private_token=fixture-secret"
+	r := &mcpTunnelAssignmentResource{client: testManagementClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("query-bearing source should be rejected before contacting Obot")
+		w.WriteHeader(http.StatusBadRequest)
+	})}
+	model := tunnelAssignmentModel{
+		CatalogID:   types.StringValue("default"),
+		SourceURL:   types.StringValue(source),
+		EntryKey:    types.StringValue("inventory"),
+		TunnelID:    types.StringValue("mt1office"),
+		ExpectedURL: types.StringValue("https://inventory.example/mcp"),
+	}
+	state := testManagementState(t, r, &model)
+	plan := tfsdk.Plan(state)
+	state.RemoveResource(ctx)
+
+	var schemaResponse resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResponse)
+	sourceAttribute, ok := schemaResponse.Schema.Attributes["source_url"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("expected source_url to be a string attribute")
+	}
+	var validated validator.StringResponse
+	for _, v := range sourceAttribute.Validators {
+		v.ValidateString(ctx, validator.StringRequest{Path: path.Root("source_url"), ConfigValue: model.SourceURL}, &validated)
+	}
+	planned := resource.ModifyPlanResponse{Plan: plan}
+	r.ModifyPlan(ctx, resource.ModifyPlanRequest{Plan: plan}, &planned)
+	created := resource.CreateResponse{State: state}
+	r.Create(ctx, resource.CreateRequest{Plan: plan}, &created)
+	updated := resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan}, &updated)
+
+	imported := resource.ImportStateResponse{State: state}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: "default|inventory|" + source}, &imported)
+	var identitySchema resource.IdentitySchemaResponse
+	r.IdentitySchema(ctx, resource.IdentitySchemaRequest{}, &identitySchema)
+	identity := &tfsdk.ResourceIdentity{Schema: identitySchema.IdentitySchema}
+	if diagnostics := identity.Set(ctx, model.identity()); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+	identityImport := resource.ImportStateResponse{State: state, Identity: identity}
+	r.ImportState(ctx, resource.ImportStateRequest{}, &identityImport)
+
+	for _, result := range []struct {
+		name   string
+		errors []diag.Diagnostic
+	}{
+		{name: "configuration", errors: validated.Diagnostics.Errors()},
+		{name: "plan", errors: planned.Diagnostics.Errors()},
+		{name: "create", errors: created.Diagnostics.Errors()},
+		{name: "update", errors: updated.Diagnostics.Errors()},
+		{name: "ID import", errors: imported.Diagnostics.Errors()},
+		{name: "identity import", errors: identityImport.Diagnostics.Errors()},
+	} {
+		if len(result.errors) != 1 || !strings.Contains(result.errors[0].Detail(), "query") || strings.Contains(result.errors[0].Detail(), "fixture-secret") {
+			t.Errorf("%s did not report the query restriction safely", result.name)
+		}
+	}
+	if !created.State.Raw.IsNull() || !updated.State.Raw.IsNull() || !imported.State.Raw.IsNull() || !identityImport.State.Raw.IsNull() {
+		t.Fatal("an assignment with a query-bearing source was recorded in state")
 	}
 }

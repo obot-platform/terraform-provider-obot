@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -78,8 +79,8 @@ func (*mcpTunnelAssignmentResource) Schema(_ context.Context, _ resource.SchemaR
 			},
 			"catalog_id": identityAttribute("Obot catalog identifier, usually `default`.",
 				stringvalidator.RegexMatches(client.ObjectIDPattern, "must be an Obot catalog ID")),
-			"source_url": identityAttribute("Exact configured HTTPS catalog source URL. Use `obot_mcp_catalog_source.<name>.id` for a managed source. Use a separate Git credential for private sources and omit credentials from the URL.",
-				catalogSourceURL{}),
+			"source_url": identityAttribute("Exact configured HTTPS catalog source URL, without userinfo or a query string. Use `obot_mcp_catalog_source.<name>.id` for a managed source and a separate Git credential for private sources.",
+				catalogSourceURL{}, assignmentSourceQueryValidator),
 			"entry_key": identityAttribute("Explicit `entryKey` from the Git manifest. A display-name change does not change this key.",
 				assignmentStringValidator{description: "must be a DNS-style Git catalog entry key", valid: client.ValidCatalogEntryKey}),
 			"expected_url": schema.StringAttribute{
@@ -118,9 +119,22 @@ type assignmentStringValidator struct {
 func (v assignmentStringValidator) Description(context.Context) string         { return v.description }
 func (v assignmentStringValidator) MarkdownDescription(context.Context) string { return v.description }
 func (v assignmentStringValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if !req.ConfigValue.IsUnknown() && !req.ConfigValue.IsNull() && !v.valid(req.ConfigValue.ValueString()) {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid Tunnel Assignment Attribute", v.description)
+	v.validate(req.ConfigValue, req.Path, &resp.Diagnostics)
+}
+
+func (v assignmentStringValidator) validate(value types.String, attribute path.Path, diagnostics *diag.Diagnostics) {
+	if !value.IsUnknown() && !value.IsNull() && !v.valid(value.ValueString()) {
+		diagnostics.AddAttributeError(attribute, "Invalid Tunnel Assignment Attribute", v.description)
 	}
+}
+
+// The exact source URL is stored in state and identity. Query values may contain credentials.
+var assignmentSourceQueryValidator = assignmentStringValidator{
+	description: "The catalog source URL must not contain a query string. Use a separate Git credential for a private Git source.",
+	valid: func(raw string) bool {
+		u, err := url.Parse(raw)
+		return err != nil || (u.RawQuery == "" && !u.ForceQuery)
+	},
 }
 
 func (*mcpTunnelAssignmentResource) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
@@ -172,6 +186,7 @@ func (*mcpTunnelAssignmentResource) ModifyPlan(ctx context.Context, req resource
 	}
 	var plan tunnelAssignmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	assignmentSourceQueryValidator.validate(plan.SourceURL, path.Root("source_url"), &resp.Diagnostics)
 	if !resp.Diagnostics.HasError() {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("id"), plan.id())...)
 	}
@@ -199,6 +214,7 @@ func (m *tunnelAssignmentModel) setAssignment(result *client.TunnelAssignment) {
 func (r *mcpTunnelAssignmentResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan tunnelAssignmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	assignmentSourceQueryValidator.validate(plan.SourceURL, path.Root("source_url"), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -250,6 +266,7 @@ func (r *mcpTunnelAssignmentResource) Read(ctx context.Context, req resource.Rea
 func (r *mcpTunnelAssignmentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan tunnelAssignmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	assignmentSourceQueryValidator.validate(plan.SourceURL, path.Root("source_url"), &resp.Diagnostics)
 	if !resp.Diagnostics.HasError() {
 		r.write(ctx, plan, false, &resp.State, resp.Identity, &resp.Diagnostics)
 	}
@@ -302,6 +319,10 @@ func (*mcpTunnelAssignmentResource) ImportState(ctx context.Context, req resourc
 	}
 	if !client.ValidObjectID(identity.CatalogID.ValueString()) || !client.ValidCatalogEntryKey(identity.EntryKey.ValueString()) || !validCatalogSourceURL(identity.SourceURL.ValueString()) {
 		resp.Diagnostics.AddError("Invalid MCP Tunnel Assignment Import ID", "Use catalog_id|entry_key|source_url, or import by those three identity attributes.")
+		return
+	}
+	assignmentSourceQueryValidator.validate(identity.SourceURL, path.Root("source_url"), &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
