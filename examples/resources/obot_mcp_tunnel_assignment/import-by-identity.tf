@@ -3,7 +3,7 @@ import {
 
   identity = {
     catalog_id = "default"
-    source_url = "https://github.com/example/mcp-catalog/tree/main/catalog"
+    source_url = "https://github.com/example/mcp-catalog"
     entry_key  = "inventory"
   }
 }

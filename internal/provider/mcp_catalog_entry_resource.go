@@ -123,8 +123,7 @@ func (r *mcpCatalogEntryResource) Schema(_ context.Context, _ resource.SchemaReq
 	shortDescription.Validators = []validator.String{stringvalidator.UTF8LengthAtMost(160)}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a remote MCP server entry created directly in the default catalog, as the Obot UI's Add Server does. Requires an Obot Admin or Owner. " +
-			"Use it for entries a catalog source cannot define, such as one reached through an `obot_mcp_tunnel`. " +
-			"Entries synchronized from a Git source belong to `obot_mcp_catalog_source` and cannot be managed or imported here. " +
+			"For a Git-synced entry, manage its definition in Git and use [`obot_mcp_tunnel_assignment`](mcp_tunnel_assignment.md) for its tunnel approval. " +
 			"Header values are write-only: Obot stores them as credentials and does not return them when an entry is read, " +
 			"although Obot administrators can reveal them in the Obot UI or API. " +
 			"A value changed outside Terraform, as in the Obot UI, is detected on refresh, and the next apply sends the configured values again. " +

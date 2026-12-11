@@ -90,12 +90,10 @@ requests to MCP servers through any proxy set by `HTTP_PROXY` or `HTTPS_PROXY`
 in its environment; add private MCP hosts to `NO_PROXY` so it reaches them
 directly. An agent whose token was rotated keeps retrying until it is stopped.
 
-## Put the tunnel behind a catalog entry
+## Use a tunnel with a manually managed catalog entry
 
-Users reach a tunneled MCP server through a remote catalog entry that names
-the tunnel. Obot does not accept tunnel references in entries synchronized from
-a catalog source, so create the entry with `obot_mcp_catalog_entry` and grant
-access to it with `obot_mcp_access_rule`:
+Create a remote catalog entry with `obot_mcp_catalog_entry`, set its tunnel ID,
+and grant access with `obot_mcp_access_rule`.
 
 {{ tffile "examples/guides/tunnel-catalog-entry/main.tf" }}
 
@@ -110,6 +108,50 @@ first and deletes it last. The entry can be created before an agent connects;
 users cannot reach the server until one does. While the entry exists, Obot
 rejects deleting the tunnel and rejects `allowed_urls` changes that would stop
 allowing the entry's URL. Change or delete the entry first.
+
+## Assign a tunnel to a Git-synced entry
+
+Use [`obot_mcp_tunnel_assignment`](../resources/mcp_tunnel_assignment.md) with
+an Obot build that exposes the dedicated assignment API. Git defines the remote
+entry, including its explicit `entryKey` and literal `remoteConfig.fixedURL`.
+Terraform records the tunnel ID and the exact URL you approve.
+
+{{ tffile "examples/resources/obot_mcp_tunnel_assignment/resource.tf" }}
+
+If Terraform manages the catalog source, referencing its ID makes the
+assignment wait for source creation and sync. For a source managed elsewhere,
+complete its sync first and use the exact configured HTTPS URL without userinfo
+or a query string. Import any existing assignment before managing it with
+Terraform. Manage each assignment from a single Terraform state.
+
+Use a destination that Obot can already sync for a basic assignment test. On
+an Obot build that also supports required-tunnel routing, set these fields in
+the Git manifest to require a tunnel for this destination:
+
+```yaml
+minObotVersion: v0.30.0
+remoteConfig:
+  fixedURL: https://inventory.example.com/mcp
+  tunnelRequired: true
+```
+
+To test the unassigned state, sync just the source first with
+`terraform apply -target=obot_mcp_catalog_source.team`. Then apply the full
+configuration when you are ready to create and assign the tunnel.
+
+Start the agent with the tunnel token as described above. Verify that the
+tunnel is connected and the vMCP uses the new route. For an existing manually
+managed vMCP, upgrade its component snapshot to pick up the assignment.
+`valid` reports whether the saved approval matches the Git URL and tunnel
+policy. Check the tunnel's connection and the Obot logs if the vMCP reports
+a generic initialization error. If Git changes the URL, review and update
+`expected_url` explicitly.
+If apply reports that Obot saved the assignment but catalog sync could not be
+confirmed, request a catalog sync in Obot.
+
+Destroying the assignment clears the approval and preserves the catalog entry
+and tunnel. Before retiring a tunnel, clear its references and update or retire
+any vMCP snapshots that still use it.
 
 ## Import an existing definition
 

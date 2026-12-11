@@ -6,10 +6,10 @@
 
 A Terraform provider for Obot, built with the Terraform Plugin Framework.
 
-The provider connects with an API-scoped key and manages MCP tunnels,
-individual default MCP catalog sources, remote MCP catalog entries, Git
-credentials for private sources, and catalog MCP access policies. Read-only data sources expose current
-identity, authentication-provider metadata, tunnel metadata, catalog
+The provider connects with an API-scoped key and manages MCP tunnels, tunnel
+assignments for Git-synced entries, catalog sources, remote catalog entries,
+Git credentials, and catalog access policies. Read-only data sources expose
+current identity, authentication-provider metadata, tunnel metadata, catalog
 inventory, Git credential IDs, and access policies. It is published as
 `obot-platform/obot` on the
 [Terraform Registry](https://registry.terraform.io/providers/obot-platform/obot)
@@ -18,7 +18,8 @@ and the [OpenTofu Registry](https://search.opentofu.org/provider/obot-platform/o
 See the [catalog and access-policy guide](docs/guides/catalogs-and-access-policies.md)
 for adding, adopting, and removing catalog sources, looking up the
 current authentication provider, and importing or removing Everything.
-See the [tunnel guide](docs/guides/mcp-tunnels.md) for tunnel credentials and import.
+See the [tunnel guide](docs/guides/mcp-tunnels.md) for tunnel credentials,
+catalog assignments, and import.
 
 ## Use the provider
 
@@ -399,12 +400,15 @@ Vault publication, agent startup, import, rotation, recovery, and deletion.
 See the [resource reference](docs/resources/mcp_tunnel.md) for its schema and
 both import forms.
 
-To put a tunnel behind a catalog entry, use `obot_mcp_catalog_entry`, which
-manages remote entries created directly in the default catalog, and grant
-access with `obot_mcp_access_rule`. Obot does not accept tunnel references in
-entries synchronized from a catalog source. Header values are write-only
-(`value_wo`, Terraform 1.11+). See the
-[resource reference](docs/resources/mcp_catalog_entry.md).
+Use `obot_mcp_catalog_entry` to create a remote entry directly in the default
+catalog, and grant access with `obot_mcp_access_rule`. Header values are
+write-only (`value_wo`, Terraform 1.11+). See the
+[catalog entry resource](docs/resources/mcp_catalog_entry.md).
+
+For a Git-synced entry, keep the remote definition in Git and use
+`obot_mcp_tunnel_assignment` to approve its tunnel and exact destination.
+This requires an Obot build with the dedicated tunnel assignment API. See the
+[tunnel assignment resource](docs/resources/mcp_tunnel_assignment.md).
 
 Acceptance tests cover creation, metadata changes, empty allowlists, stable
 refresh, explicit rotation, live CLI connectivity and revoked-token rejection,
