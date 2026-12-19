@@ -298,6 +298,14 @@ address; these fixtures need no public catalog or external GitHub credentials.
 The older `testacc`, `testacc-local`, and `obot-smoke` targets remain aliases
 for `test-acceptance-env`, `test-acceptance-fresh`, and `test-smoke`.
 
+When an acceptance test expects an error, it asserts on what this repository
+controls or the test created: the provider's own diagnostic summary (such as
+`Error Updating MCP Tunnel`), the HTTP status in its detail, and identifiers
+or values the test set up (an entry name, a URL), and it reads Obot's state
+back to show the refusal changed nothing. It never matches Obot's message
+text, which Obot rewords between releases and may translate. `REVIEW.md` has
+the full rule.
+
 The in-process HashiCorp acceptance harness does not isolate provider aliases;
 the multi-instance acceptance test uses separate factory names. The compiled
 provider's actual alias behavior is checked separately by the smoke suite.

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -392,6 +393,12 @@ func TestAccMCPTunnel_invalidConfiguration(t *testing.T) {
 
 func TestAccMCPTunnel_dependencies(t *testing.T) {
 	var entryID, tunnelID string
+	// Obot names the dependent entry in its refusal. The name has no spaces,
+	// so Terraform's line wrapping cannot split it.
+	entryName := "terraform-tunnel-dependent-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	refused := func(summary string) *regexp.Regexp {
+		return regexp.MustCompile(`(?s)` + summary + `.*HTTP\s+400.*` + regexp.QuoteMeta(entryName))
+	}
 	config := testAccTunnelConfig("terraform dependency", "", `["https://internal.example/mcp"]`, 0)
 	cleanupEntry := func() {
 		if entryID != "" {
@@ -413,14 +420,14 @@ func TestAccMCPTunnel_dependencies(t *testing.T) {
 			{Config: config, ConfigStateChecks: testAccTunnelChecks(t, func(_ context.Context, v map[string]any) error {
 				id, _ := v["id"].(string)
 				tunnelID = id
-				entry := testAccTunnelAPI(t, http.MethodPost, "/api/mcp-catalogs/default/entries", map[string]any{"name": "terraform tunnel " + id, "runtime": "remote", "remoteConfig": map[string]any{"fixedURL": "https://internal.example/mcp", "tunnelName": id}})
+				entry := testAccTunnelAPI(t, http.MethodPost, "/api/mcp-catalogs/default/entries", map[string]any{"name": entryName, "runtime": "remote", "remoteConfig": map[string]any{"fixedURL": "https://internal.example/mcp", "tunnelName": id}})
 				entryID, _ = entry["id"].(string)
 				if entryID == "" {
 					return fmt.Errorf("catalog entry creation returned no ID")
 				}
 				return nil
 			})},
-			{Config: testAccTunnelConfig("terraform dependency", "", `[]`, 0), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Tunnel.*HTTP\s+400`)},
+			{Config: testAccTunnelConfig("terraform dependency", "", `[]`, 0), ExpectError: refused(`Error\s+Updating\s+MCP\s+Tunnel`)},
 			{
 				// The refused update changed nothing in Obot.
 				PreConfig: func() {
@@ -429,7 +436,7 @@ func TestAccMCPTunnel_dependencies(t *testing.T) {
 						t.Fatalf("the refused update changed the tunnel (err = %v)", err)
 					}
 				},
-				Config: `provider "obot" {}`, ExpectError: regexp.MustCompile(`(?s)Error Deleting MCP Tunnel.*HTTP\s+400`),
+				Config: `provider "obot" {}`, ExpectError: refused(`Error\s+Deleting\s+MCP\s+Tunnel`),
 			},
 			{
 				PreConfig: func() {
