@@ -2,8 +2,8 @@
 
 NOTES:
 
-- Tested against Obot v0.27, v0.28, v0.29, and `main`. Obot v0.29 is now
-  supported, and v0.26 is no longer supported or tested.
+- Tested against Obot v0.27, v0.28, v0.29, v0.30, and `main`. Obot v0.29 and
+  v0.30 are now supported, and v0.26 is no longer supported or tested.
 
 FEATURES:
 

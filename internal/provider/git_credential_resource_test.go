@@ -163,9 +163,14 @@ resource "obot_mcp_catalog_source" "primary" {
 			return testAccCatalogState(t.Context(), conn, "", map[string]string{initial: "Shipped Tool"}, initial)
 		},
 		Steps: []resource.TestStep{
-			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`(?s)Error\s+Updating\s+MCP\s+Catalog\s+Source.*PUT\s+/mcp-catalogs/default\s+returned\s+HTTP\s+4\d\d\b`)},
+			// A credential for another host is refused. The match is on this
+			// provider's diagnostic and the two hosts this test set up, in either
+			// order, which Obot's refusal names, never on Obot's wording.
+			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`(?s)Error\s+Updating\s+MCP\s+Catalog\s+Source.*PUT\s+/mcp-catalogs/default\s+returned\s+HTTP\s+400\b.*` +
+				`(?:github\.com.*` + regexp.QuoteMeta(host) + `|` + regexp.QuoteMeta(host) + `.*github\.com)` +
+				`.*Obot\s+did\s+not\s+save\s+the\s+source`)},
 			{
-				// The diagnostic must name the catalog write (PUT) with a 4xx: the title is
+				// The diagnostic must name the catalog write (PUT) with HTTP 400: the title is
 				// shared with failed catalog reads and sync failures, which never reach the host check. The
 				// source must not have been saved, as it would be if only its sync failed.
 				PreConfig: func() {

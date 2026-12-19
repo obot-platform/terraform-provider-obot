@@ -170,6 +170,7 @@ func TestAccMCPTunnelAssignment_lifecycle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				// An expected URL that differs from Git is refused without saving anything.
+				// Tunnel "a" allows both URLs, so the mismatch is the only thing Obot can refuse.
 				Config:      testAccTunnelAssignmentConfig(source, moved, "a", only(url, moved), elsewhere),
 				ExpectError: regexp.MustCompile(`(?s)Error\s+Saving\s+MCP\s+Tunnel\s+Assignment.*HTTP\s+400`),
 			},
@@ -215,8 +216,9 @@ func TestAccMCPTunnelAssignment_lifecycle(t *testing.T) {
 			},
 			{
 				// Obot refuses to narrow a tunnel that a current assignment depends on.
-				Config:      testAccTunnelAssignmentConfig(source, url, "b", only(url), elsewhere),
-				ExpectError: regexp.MustCompile(`(?s)Error\s+Updating\s+MCP\s+Tunnel.*HTTP\s+400`),
+				Config: testAccTunnelAssignmentConfig(source, url, "b", only(url), elsewhere),
+				// Obot's refusal names the target the test set up.
+				ExpectError: regexp.MustCompile(`(?s)Error\s+Updating\s+MCP\s+Tunnel.*HTTP\s+400.*` + regexp.QuoteMeta(url)),
 			},
 			{
 				// Nor can the tunnel be deleted out from under the assignment.
