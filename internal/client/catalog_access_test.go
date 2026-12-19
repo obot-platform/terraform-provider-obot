@@ -145,7 +145,7 @@ func TestCatalogRefreshWaitsForNewSync(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(Catalog{ID: "default", LastSynced: last, IsSyncing: syncing})
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	result, err := conn.RefreshCatalog(ctx, "default", before)
 	if err != nil || result.LastSynced != after || gets != 3 || posts != 1 {

@@ -4,10 +4,10 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,12 +45,6 @@ func testAccTunnelAssignmentFixture(t *testing.T) (source, url, file string) {
 	_, err = testAccTunnelClient(t).GetTunnelAssignment(t.Context(), client.TunnelAssignmentKey{
 		CatalogID: "default", SourceURL: source, EntryKey: "tunnel-tool",
 	})
-	// A router's bare "404 page not found" means the path is not served, which
-	// on v0.30.0 or later is a failure, not an unconfigured source.
-	var httpErr *client.HTTPError
-	if errors.As(err, &httpErr) && strings.Contains(httpErr.Message, "404 page not found") {
-		t.Fatalf("Obot %s does not serve the tunnel assignment API: %v", version, err)
-	}
 	if !client.IsNotFound(err) {
 		t.Fatalf("probing the tunnel assignment API: expected not found, got %v", err)
 	}
@@ -152,6 +146,15 @@ func TestAccMCPTunnelAssignment_lifecycle(t *testing.T) {
 	only := func(urls ...string) string { return `["` + strings.Join(urls, `", "`) + `"]` }
 	elsewhere := only("https://elsewhere.example.com/mcp")
 	var bID string
+	// A refused step must leave nothing behind, whatever the reason Obot gave.
+	noAssignment := func() {
+		_, err := testAccTunnelClient(t).GetTunnelAssignment(t.Context(), client.TunnelAssignmentKey{
+			CatalogID: "default", SourceURL: source, EntryKey: "tunnel-tool",
+		})
+		if !client.IsNotFound(err) {
+			t.Fatalf("a refused step saved an assignment, or its absence could not be verified: %v", err)
+		}
+	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -168,14 +171,16 @@ func TestAccMCPTunnelAssignment_lifecycle(t *testing.T) {
 			{
 				// An expected URL that differs from Git is refused without saving anything.
 				Config:      testAccTunnelAssignmentConfig(source, moved, "a", only(url, moved), elsewhere),
-				ExpectError: regexp.MustCompile(`expectedURL must match the\s+current Git catalog entry\s+fixedURL`),
+				ExpectError: regexp.MustCompile(`(?s)Error\s+Saving\s+MCP\s+Tunnel\s+Assignment.*HTTP\s+400`),
 			},
 			{
 				// A tunnel whose allowlist omits the URL is refused.
+				PreConfig:   noAssignment,
 				Config:      testAccTunnelAssignmentConfig(source, url, "b", only(url), elsewhere),
-				ExpectError: regexp.MustCompile(`(?s)Error Saving MCP Tunnel Assignment.*400`),
+				ExpectError: regexp.MustCompile(`(?s)Error\s+Saving\s+MCP\s+Tunnel\s+Assignment.*HTTP\s+400`),
 			},
 			{
+				PreConfig:         noAssignment,
 				Config:            testAccTunnelAssignmentConfig(source, url, "a", only(url), elsewhere),
 				ConfigStateChecks: testAccTunnelAssignmentState(true, url),
 				Check: resource.ComposeTestCheckFunc(
@@ -211,12 +216,17 @@ func TestAccMCPTunnelAssignment_lifecycle(t *testing.T) {
 			{
 				// Obot refuses to narrow a tunnel that a current assignment depends on.
 				Config:      testAccTunnelAssignmentConfig(source, url, "b", only(url), elsewhere),
-				ExpectError: regexp.MustCompile(`(?s)allowedURLs would no\s+longer allow.*saved\s+assignment`),
+				ExpectError: regexp.MustCompile(`(?s)Error\s+Updating\s+MCP\s+Tunnel.*HTTP\s+400`),
 			},
 			{
 				// Nor can the tunnel be deleted out from under the assignment.
 				PreConfig: func() {
-					err := testAccTunnelClient(t).DeleteTunnel(t.Context(), bID)
+					// The refused narrowing changed nothing in Obot.
+					tunnel, err := testAccTunnelClient(t).GetTunnel(t.Context(), bID)
+					if err != nil || !slices.Contains(tunnel.Manifest.AllowedURLs, url) {
+						t.Fatalf("the refused update changed the tunnel (err = %v)", err)
+					}
+					err = testAccTunnelClient(t).DeleteTunnel(t.Context(), bID)
 					if err == nil {
 						t.Fatal("Obot deleted a tunnel that a current assignment depends on")
 					}

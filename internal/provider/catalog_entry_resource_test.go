@@ -265,9 +265,9 @@ resource "obot_mcp_catalog_entry" "test" {
 `, remote, headers)
 	}
 	resource.Test(t, resource.TestCase{PreCheck: func() { testAccPreCheck(t) }, ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: []resource.TestStep{
-		{Config: config(`{ fixed_url = "https://a.example/mcp", hostname = "a.example" }`, `[]`), ExpectError: regexp.MustCompile("Invalid Attribute Combination")},
+		{Config: config(`{ fixed_url = "https://a.example/mcp", hostname = "a.example" }`, `[]`), ExpectError: regexp.MustCompile(`(?s)Invalid Attribute Combination.*hostname`)},
 		{Config: config(`{ fixed_url = "https://a.example/mcp" }`, `[{ key = "x_api_key" }]`), ExpectError: regexp.MustCompile(`Use "X-API-KEY"`)},
-		{Config: config(`{ fixed_url = "https://a.example/mcp" }`, `[{ key = "X-A", value_wo_version = 1 }]`), ExpectError: regexp.MustCompile("Invalid Attribute Combination")},
+		{Config: config(`{ fixed_url = "https://a.example/mcp" }`, `[{ key = "X-A", value_wo_version = 1 }]`), ExpectError: regexp.MustCompile(`(?s)Invalid Attribute Combination.*value_wo_version`)},
 	}})
 }
 

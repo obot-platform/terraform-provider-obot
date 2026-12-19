@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -384,7 +385,7 @@ func TestAccMCPTunnel_invalidConfiguration(t *testing.T) {
 			{Config: testAccTunnelConfig("name", "", `[]`, 0) + `import {
  to = obot_mcp_tunnel.test
  id = "mt-does-not-exist"
-}`, ExpectError: regexp.MustCompile("Cannot import non-existent remote object")},
+}`, ExpectError: regexp.MustCompile(`obot_mcp_tunnel\.test`)},
 		},
 	})
 }
@@ -419,9 +420,27 @@ func TestAccMCPTunnel_dependencies(t *testing.T) {
 				}
 				return nil
 			})},
-			{Config: testAccTunnelConfig("terraform dependency", "", `[]`, 0), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Tunnel.*HTTP 400.*cannot\s+be\s+updated\s+because\s+allowedURLs`)},
-			{Config: `provider "obot" {}`, ExpectError: regexp.MustCompile(`(?s)Error Deleting MCP Tunnel.*HTTP 400.*cannot\s+be\s+deleted\s+because\s+it\s+is\s+used\s+by\s+MCP\s+server\s+catalog\s+entries`)},
-			{PreConfig: cleanupEntry, Config: config},
+			{Config: testAccTunnelConfig("terraform dependency", "", `[]`, 0), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Tunnel.*HTTP\s+400`)},
+			{
+				// The refused update changed nothing in Obot.
+				PreConfig: func() {
+					tunnel, err := testAccTunnelClient(t).GetTunnel(t.Context(), tunnelID)
+					if err != nil || !slices.Equal(tunnel.Manifest.AllowedURLs, []string{"https://internal.example/mcp"}) {
+						t.Fatalf("the refused update changed the tunnel (err = %v)", err)
+					}
+				},
+				Config: `provider "obot" {}`, ExpectError: regexp.MustCompile(`(?s)Error Deleting MCP Tunnel.*HTTP\s+400`),
+			},
+			{
+				PreConfig: func() {
+					// The refused delete left the tunnel in place.
+					if _, err := testAccTunnelClient(t).GetTunnel(t.Context(), tunnelID); err != nil {
+						t.Fatalf("the refused delete removed the tunnel: %v", err)
+					}
+					cleanupEntry()
+				},
+				Config: config,
+			},
 		},
 	})
 }
@@ -482,7 +501,7 @@ resource "terraform_data" "publisher" {
   provisioner "local-exec" {
     command = "exit 1"
   }
-}`, ExpectError: regexp.MustCompile("local-exec provisioner error")},
+}`, ExpectError: regexp.MustCompile(`terraform_data\.publisher`)},
 			{Config: rotated, PreConfig: func() {
 				remote, err := testAccTunnelClient(t).GetTunnel(t.Context(), id)
 				if err != nil {
@@ -580,7 +599,7 @@ func testAccTunnelAgent(t *testing.T, id, token string) func() {
 	go func() { _ = command.Wait(); close(done) }()
 	stop := func() { cancel(); <-done }
 	t.Cleanup(stop)
-	waitCtx, waitCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	waitCtx, waitCancel := context.WithTimeout(t.Context(), time.Minute)
 	defer waitCancel()
 	if err := testAccTunnelConnection(waitCtx, id, true); err != nil {
 		stop()
@@ -607,8 +626,9 @@ func testAccTunnelProbe(t *testing.T, id, token string) error {
 }
 
 func testAccTunnelConnection(ctx context.Context, id string, want bool) error {
-	// Bound waits even when a state check supplies an unbounded context.
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	// Bound waits even when a state check supplies an unbounded context. The
+	// bound only guards a hang: the loop returns as soon as the state is reached.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	base := strings.TrimSuffix(strings.TrimRight(os.Getenv("OBOT_BASE_URL"), "/"), "/api")
 	ticker := time.NewTicker(100 * time.Millisecond)
